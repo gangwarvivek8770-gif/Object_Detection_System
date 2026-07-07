@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🔍 Real-time Object Detection</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+</head>
+<body>
+    <div class="container">
+        <div class="tabs">
+            <button class="tab-btn active" onclick="showTab('upload')">
+             <i class="fas fa-upload"></i> Upload Image
+            </button>
+            <button class="tab-btn" onclick="showTab('webcam')">
+              <i class="fas fa-video"></i> Live Webcam
+            </button>
+        </div>
+
+        <div id="uploadTab" class="tab-content active">
+             <header>
+               <h1><i class="fas fa-eye"></i> Object Detection System</h1>
+                 <p>Upload image → AI detects objects instantly!</p>
+             </header>
+        <div class="upload-area">
+            <div class="upload-zone" id="uploadZone">
+                <i class="fas fa-cloud-upload-alt icon"></i>
+                <p id="uploadText">Drag & drop or <strong>click here</strong> to upload</p>
+                <input type="file" id="imageInput" accept="image/*">
+                <small><strong>JPG/PNG</strong> - Max 16MB</small>
+            </div>
+            
+            <button id="detectBtn" disabled>
+                <i class="fas fa-search"></i> 🔍 Detect Objects
+            </button>
+        </div>
+        </div>
+
+        <div id="loading" class="loading hidden">
+            <div class="spinner"></div>
+            <p><i class="fas fa-cog fa-spin"></i> Detecting objects...</p>
+        </div>
+
+        <div id="results" class="results hidden">
+            <div class="image-container">
+                <div class="image-box">
+                    <h3>📸 Original</h3>
+                    <img id="originalImg" class="result-img">
+                </div>
+                <div class="image-box">
+                    <h3>🎯 Detected</h3>
+                    <img id="detectedImg" class="result-img">
+                </div>
+            </div>
+            <div class="stats">
+                <h3><i class="fas fa-chart-bar"></i> Detection Results</h3>
+                <div id="detectionList"></div>
+                <button id="newDetection">
+                    <i class="fas fa-plus"></i> New Detection
+                </button>
+            </div>
+        </div>
+
+        <div id="webcamTab" class="tab-content">
+            <header><h1>🎥 Live Webcam Detection</h1></header>
+            <div class="webcam-container">
+                <video id="webcamVideo" autoplay muted playsinline></video>
+                <canvas id="canvasOverlay" class="canvas-overlay"></canvas>
+                <div class="webcam-controls">
+                    <button id="startBtn" class="control-btn primary">
+                        <i class="fas fa-play"></i> Start Camera
+                    </button>
+                    <button id="stopBtn" class="control-btn secondary" disabled>
+                        <i class="fas fa-stop"></i> Stop
+                    </button>
+                </div>
+                <div id="liveStats" class="live-stats">
+                    <div id="liveDetections"></div>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        // Elements
+        const uploadZone = document.getElementById('uploadZone');
+        const imageInput = document.getElementById('imageInput');
+        const detectBtn = document.getElementById('detectBtn');
+        const loading = document.getElementById('loading');
+        const results = document.getElementById('results');
+        const originalImg = document.getElementById('originalImg');
+        const detectedImg = document.getElementById('detectedImg');
+        const detectionList = document.getElementById('detectionList');
+        const uploadText = document.getElementById('uploadText');
+
+        // 🔥 FIXED: Both Drag & Click work perfectly
+        uploadZone.addEventListener('click', (e) => {
+            if (e.target.tagName !== 'INPUT') {
+                imageInput.click();
+            }
+        });
+
+        // Drag & drop
+        uploadZone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            uploadZone.classList.add('dragover');
+        });
+
+        uploadZone.addEventListener('dragleave', () => {
+            uploadZone.classList.remove('dragover');
+        });
+
+        uploadZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            uploadZone.classList.remove('dragover');
+            const file = e.dataTransfer.files[0];
+            if (file && file.type.startsWith('image/')) {
+                imageInput.files = e.dataTransfer.files;
+                previewImage(file);
+            }
+        });
+
+        imageInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (file) previewImage(file);
+        });
+
+        function previewImage(file) {
+            uploadText.innerHTML = `✅ <strong>${file.name}</strong> selected`;
+            detectBtn.disabled = false;
+            detectBtn.innerHTML = '<i class="fas fa-search"></i> 🔍 Detect Objects';
+        }
+
+        detectBtn.addEventListener('click', async () => {
+            if (!imageInput.files[0]) return;
+
+            const formData = new FormData();
+            formData.append('file', imageInput.files[0]);
+
+            // Show loading
+            loading.classList.remove('hidden');
+            detectBtn.disabled = true;
+            detectBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Processing...';
+
+            try {
+                const response = await fetch('/detect', {
+                    method: 'POST',
+                    body: formData
+                });
+                const data = await response.json();
+
+                if (data.error) {
+                    alert('Error: ' + data.error);
+                } else {
+                    // Show results
+                    originalImg.src = `/uploads/${data.original}?t=${Date.now()}`;
+                    detectedImg.src = `/uploads/${data.result}?t=${Date.now()}`;
+                    showDetections(data.detections, data.count);
+                    results.scrollIntoView({ behavior: 'smooth' });
+                    results.classList.remove('hidden');
+                }
+            } catch (error) {
+                alert('Network error: ' + error.message);
+            }
+
+            // Hide loading
+            loading.classList.add('hidden');
+            detectBtn.disabled = false;
+            detectBtn.innerHTML = '<i class="fas fa-search"></i> 🔍 New Detection';
+        });
+
+        function showDetections(detections, count) {
+            if (count === 0) {
+                detectionList.innerHTML = '<p class="no-detection">❌ No objects detected</p>';
+                return;
+            }
+            
+            detectionList.innerHTML = `
+                <p><strong>🎉 ${count} object${count > 1 ? 's' : ''} found:</strong></p>
+                ${detections.map(d => 
+                    `<span class="detection-tag">
+                        <i class="fas fa-tag"></i> ${d.class} 
+                        <span class="confidence">${d.confidence}</span>
+                    </span>`
+                ).join('')}
+            `;
+        }
+
+        document.getElementById('newDetection')?.addEventListener('click', () => {
+            results.classList.add('hidden');
+            imageInput.value = '';
+            uploadText.textContent = 'Drag & drop or click here to upload';
+            detectBtn.disabled = true;
+            detectBtn.innerHTML = '<i class="fas fa-search"></i> Select Image First';
+            uploadZone.scrollIntoView({ behavior: 'smooth' });
+        });
+
+          // Tab switching
+        function showTab(tabName) {
+            document.querySelectorAll('.tab-content').forEach(tab => tab.classList.remove('active'));
+            document.getElementById(tabName + 'Tab').classList.add('active');
+    
+            // Stop webcam when switching away
+            if (tabName !== 'webcam' && mediaStream) {
+                stopBtn.click();
+            }
+        }
+
+        // Webcam functionality - 🔥 COMPLETE WORKING VERSION
+let mediaStream = null;
+let isDetecting = false;
+const video = document.getElementById('webcamVideo');
+const canvasOverlay = document.getElementById('canvasOverlay');
+const ctx = canvasOverlay.getContext('2d');
+const startBtn = document.getElementById('startBtn');
+const stopBtn = document.getElementById('stopBtn');
+const liveDetections = document.getElementById('liveDetections');
+
+canvasOverlay.width = 640;
+canvasOverlay.height = 480;
+
+startBtn.onclick = async () => {
+    try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({ 
+            video: { width: 640, height: 480 } 
+        });
+        video.srcObject = mediaStream;
+        startBtn.disabled = true;
+        stopBtn.disabled = false;
+        video.onloadedmetadata = () => {
+            canvasOverlay.style.display = 'block';
+            detectWebcam(); // Start continuous detection
+        };
+    } catch (err) {
+        alert('Camera access denied: ' + err.message);
+    }
+};
+
+stopBtn.onclick = () => {
+    if (mediaStream) {
+        mediaStream.getTracks().forEach(track => track.stop());
+        video.srcObject = null;
+        canvasOverlay.style.display = 'none';
+    }
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+    liveDetections.innerHTML = '';
+    isDetecting = false;
+};
+
+// 🔥 FIXED: Complete webcam detection function
+async function detectWebcam() {
+    if (!mediaStream || isDetecting) return;
+    
+    isDetecting = true;
+    
+    // Draw video frame to canvas for processing
+    ctx.drawImage(video, 0, 0, canvasOverlay.width, canvasOverlay.height);
+    
+    // Get base64 image data (exactly what backend expects)
+    const imageData = canvasOverlay.toDataURL('image/jpeg', 0.8);
+    
+    try {
+        const response = await fetch('/webcam_detect', {
+            method: 'POST',
+            headers: { 
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ 
+                image: imageData 
+            })
+        });
+        
+        const data = await response.json();
+        
+        if (!data.error) {
+            // Update result image (overlay on video)
+            const img = new Image();
+            img.onload = () => {
+                ctx.drawImage(img, 0, 0, canvasOverlay.width, canvasOverlay.height);
+            };
+            img.src = data.image;
+            
+            // Update live detections
+            showLiveDetections(data.detections, data.count);
+        }
+        
+    } catch (error) {
+        console.error('Detection error:', error);
+    }
+    
+    isDetecting = false;
+    
+    // Continuous detection at ~10 FPS
+    if (mediaStream) {
+        setTimeout(detectWebcam, 100); // 10 FPS for smooth performance
+    }
+}
+
+function showLiveDetections(detections, count) {
+    if (count === 0) {
+        liveDetections.innerHTML = '<div class="live-item empty">No objects detected</div>';
+        return;
+    }
+    
+    liveDetections.innerHTML = `
+        <div class="live-header">
+            <i class="fas fa-eye"></i> Live: ${count} object${count > 1 ? 's' : ''}
+        </div>
+        ${detections.map(d => `
+            <div class="live-item">
+                <i class="fas fa-tag"></i> 
+                <strong>${d.class}</strong> 
+                <span class="confidence">${d.confidence}</span>
+            </div>
+        `).join('')}
+    `;
+}
+        
+    </script>
+</body>
+</html>
